@@ -22,10 +22,10 @@ This is a back-end model for 1D hydraulic assessments. It is built from bottom u
                 │                   │
             GVF methods          Controls / RVF
                 │                   │
-      ┌─────────┼─────────┐         ├── weir
-      │         │         │         ├── free overfall
-  standard    direct    dy/dx       ├── hydraulic jump
-    step        step    integration └── transition
+      ┌─────────┼                   ├── weir
+      │         │                   ├── free overfall
+  standard    direct                ├── hydraulic jump
+    step      step (channels)       └── transition
       │
       │ primary network solver
       │

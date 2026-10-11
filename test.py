@@ -87,7 +87,14 @@ def RAS_outlet_tapered_channel_flow():
 # RAS_outlet_tapered_channel_flow()
 
 def partially_filled_pipe_test():
-    downstream_boundary = DownstreamBoundary(**system.downstream_boundary_data)
+    downstream_boundary_data = {
+        "kind": "known_water_level",
+        "elevation": 20.0,
+        "flow": 0.100,
+        "velocity": 0.0,
+    }
+    
+    downstream_boundary = DownstreamBoundary(**downstream_boundary_data)
     downstream_state = downstream_boundary.hydraulic_state()
 
     diameter = 0.600

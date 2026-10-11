@@ -1,5 +1,11 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import Enum
 from constants import G
+
+# GVF Results are
+# "complete"
+# "surcharged"
+# "critical_control"
 
 @dataclass
 class HydraulicState:
@@ -15,6 +21,7 @@ class HydraulicResult:
     upstream_state: HydraulicState
     head_loss: float | None = None
     is_hydraulic_control: bool | False = False
+
 
 @dataclass
 class DownstreamBoundary:

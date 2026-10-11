@@ -27,17 +27,28 @@ class Channel(Conduit):
         return self.width(x)            # To ensure consistent interface with Pipes
 
     def wetted_perimeter(self, depth, x=0.0):
-
+        # P = (2 * y) + b
         width = self.width(x)
 
         return (2 * depth) + width
 
     def critical_depth(self, flow, x=0.0):
         # yc = (((Q / W) ** 2) / G) ** (1/3)
-        # Note on abstraction: python calls this as priority above calling the Conduit (parent) method
         width = self.width(x)
 
         return (((flow / width) ** 2) / G) ** (1/3) 
+    
+    def max_depth_passed(self, flow, depth, x, energy_grade):
+
+        print("Over-topped channel event.") 
+
+        return {
+            "status": "overtopping_event",
+            "flow": flow,
+            "position": x,
+            "depth": depth,
+            "energy_grade": energy_grade
+        }
 
     def solve_upstream(self, downstream_state):
         # Fetch the downstream state
@@ -66,212 +77,268 @@ class Channel(Conduit):
 
         return hydraulic_result
     
-    def dy_dx_integration(self, flow, available_specific_energy, tolerance=1e-6):
-        # Depth from distance method
-        # dy/dx = (Sf - S0) / (1 - Fr**2)
-        # The change in head of free flowing water is proportional to the friction slope (Sf)
+
+    def direct_step(self, flow, available_specific_energy, delta_y=None, critical_tolerance=5e-2, max_iterations=1e5):
+        # Direct step method - estimating distance from depth; use standard step as default solver
+
+        # Taking s as accumulated distance upstream:
+
+        #       dy/ds = (Sf - S0) / (1 - Fr**2)
+        #       Δs = E_up - E_down / (Sf_mean - S0)
+
+        # The change in depth of free flowing water is proportional to the friction slope (Sf)
         # which is a measure of head loss per unit distance. It is a function of velocity (inferred through Fr)
-        # and is eased by the physical slope (S0). The head change results in depth change depending on the 
-        # regime; this method assesses sub-critical regimes i.e. working downstream -> upstream.
+        # and is eased by the physical slope (S0). This is only valid for subcritical regimes.
 
-        # This method plugs in a small change in length (Δx) to estimate the new upstream depth (y).
-        # It works for rectangular channels and has allowance for tapered widths by re-estimating width, Sf and Fr.
-        # Fixed-point iteration is used to estimate a mean gradient across the downstream and upstream 
-        # hydraulic states to determine the upstream state.
+        # This method plugs in a small change in depth (Δy) to determine the change in distance (Δs).
+        # It only works for straight lengths of channels, i.e. does not work for pipe fittings nor tapered channels 
+        # as they have intermittent or variable losses as a function of x (fittings, or change in width).
 
-        # Determine downstream depth from specific energy at boundary
-        initial_depth = self._from_energy(flow, available_specific_energy)
-        # Iterative calculation to find water depth for given flow
-        total_x = 0.0
-        delta_x = self.length * 1e-4
-        depth = initial_depth
-        
-        # This is iterating from the downstream end of the channel to the upstream end, 
-        # calculating the water depth at each step based on the friction slope and Froude number. 
+        # The downstream hydraulic state is defined, the gradient backing upstream is estimated, 
+        # and then the upstream hydraulic state is derived. 
 
-        # The loop continues until the total distance covered equals the channel length. 
-        # If the water depth becomes negative, a warning is printed, and the loop breaks.
-
-        # Finally, it prints the calculated water depth, the freeboard avaialable, and the Froude number.
-
-        while total_x < self.length:
-            x_down = total_x
-            # Prevent overshooting
-            x_up = min(total_x + delta_x, self.length)
-            dx = x_up - x_down  
-
-            # Define the downstream hydraulic state
-            froude_down = self.froude_number(flow, depth, x_down)
-            friction_slope_down = self.manning_friction_slope(flow, depth, x_down)
-
-            if abs(1 - froude_down**2) < 0.05:
-                print("Approaching critical flow - GVF integration unstable")
-                break
-
-            # Estimate the upstream hydraulic state
-            gradient_down = (friction_slope_down - self.slope) / (1 - froude_down**2)
-            trial_depth = depth + gradient_down * dx
-
-            for _ in range(20):
-                froude_up = self.froude_number(flow, trial_depth, x_up)
-                friction_slope_up = self.manning_friction_slope(flow, trial_depth, x_up)
-
-                if abs(1 - froude_up**2) < 0.05:
-                    print("Approaching critical flow - GVF integration unstable")
-                    break
-                
-                gradient_up = (friction_slope_up - self.slope) / (1 - froude_up**2)
-                mean_gradient = (gradient_down + gradient_up) / 2
-                corrected_depth = depth + mean_gradient * dx
-
-                if abs(corrected_depth - trial_depth) < tolerance:
-                    trial_depth = corrected_depth
-                    break 
-                
-                trial_depth = corrected_depth
-            
-            depth = trial_depth
-            total_x = x_up
-
-            if depth <= 0:
-                print("Warning: Water depth is negative. Check input parameters.")
-                break
-
-        freeboard = self.max_depth - depth
-        
-        if freeboard <= 0:
-            print(f"Warning: Freeboard of {freeboard:.3f} for component {self.id}")
-
-        print(f"Solving GVF by Δx for {self.id}:")
-        print(f"Flow: {flow:.3f} m³/s")
-        print(f"Downstream depth: {initial_depth:.3f} m")
-        print(f"Upstream depth:   {depth:.3f} m")
-        print(f"Depth increase:   {depth - initial_depth:.4f} m")
-        print(f"Freeboard:        {freeboard:.3f} m")
-        print(f"Upstream Fr:      {froude_up:.3f}")
-        print("-----------------------------")
-
-        if froude_up < 1: 
-            regime = "subcritical"
-        elif froude_up == 1: 
-            regime = "critical"
-        elif froude_up > 1: 
-            regime = "supercritical"
-
-        energy_grade = self.specific_energy(flow, depth, self.length) + self.upstream_invert
-        hydraulic_grade = depth + self.upstream_invert
-        velocity = self.velocity(flow, depth, self.length)
-        head_loss = self.specific_energy(flow, depth, self.length) + self.upstream_invert - self.specific_energy(flow, initial_depth, 0.0) - self.downstream_invert 
-
-        return regime, depth, energy_grade, velocity, hydraulic_grade, head_loss
-
-    def direct_step(self, flow, available_specific_energy):
-        # Direct step method - distance from depth
-        # dy/dx = (Sf - S0) / (1 - Fr**2)
-        # The change in head (and therefore depth) of free flowing water is proportional to the friction slope (Sf)
-        # which is a measure of head loss per unit distance. It is a function of velocity (inferred through Fr)
-        # and is eased by the physical slope (S0).
-
-        # This method plugs in a small change in depth (Δy) to determine the change in length (Δx).
-        # It only works for straight lengths of channels, i.e. does not work for pipes nor tapered channels 
-        # as they have intermittent / variable losses as a function of x (fittings, or change in width).
-
-        # The downstream hydraulic state is defined,
-        # the gradient backing upstream is estimated, and then the upstream hydraulic state is derived.
         # Interpolation is required afterwards, as small changes in y can result in large x changes, 
         # and can overshoot. 
 
         # Determine downstream depth from specific energy at boundary
-        initial_depth = self.depth_from_energy(flow, available_specific_energy)
+        y = self.depth_from_energy(flow, available_specific_energy, regime="subcritical")
+
         # Iterative calculation to find water depth for given flow
-        total_x = 0.0
-        delta_y = 1e-7
-        depth = initial_depth
+        s = 0.0
+        y_initial = y
+        head_loss = 0.0
+
+        if delta_y is None:
+            delta_y = max(1e-4, y_initial * 1e-3)
+
+        # ---------------------------------
+        # Direct step iteration
+        # ---------------------------------
+
+        for _ in range(max_iterations):
+
+            if s >= self.length:
+                break
+
+            Fr = self.froude_number(flow, y)
+
+            if abs(1.0 - Fr**2) < critical_tolerance:
+                return {
+                    "status": "critical_control",
+                    "position": self.length - s,
+                    "depth": y
+                }
+
+            E = self.specific_energy(flow, y)
+            Sf = self.manning_friction_slope(flow, y)
+
+            # ---------------------------------
+            # Estimate the upstream hydraulic state from the downstream state
+            # ---------------------------------
+
+            gradient = (Sf - self.slope) / (1.0 - Fr**2)
+
+            if abs(gradient) < 1e-12:
+                # Effectively uniform flow where the depth can be considered constant
+                # and therefore can break the loop with a linear estimate.
+                remaining = self.length - s
+                head_loss += Sf * remaining
+                s = self.length
+                break
+
+            dy = delta_y if gradient > 0 else -delta_y
+
+            # ---------------------------------
+            # Propose a candidate value for depth y at position s, estimate the hydraulic state
+            # moving upstream and and validate it with some checks. The loop can be broken
+            # early if the depth is considered constant e.g. nearly uniform flow
+            # ---------------------------------
+
+            y_candidate = y + dy
+
+            if y_candidate <= 0:
+                return {
+                    "status": "invalid_deth",
+                    "position": self.length - s,
+                    "depth": y
+                }
+
+            if y_candidate >= self.max_depth:
+                return self.max_depth_passed(flow=flow, depth=y_candidate, x=self.length - s, 
+                    energy_grade=self.z_value(self.length - s) + self.specific_energy(flow, y))
+
+            Fr_candidate = self.froude_number(flow, y_candidate)
+
+            if abs(1.0 - Fr_candidate**2) < critical_tolerance:
+                return {
+                    "status": "critical_control",
+                    "position": self.length - s,
+                    "depth": y
+                }
+
+            E_candidate = self.specific_energy(flow, y_candidate)
+
+            Sf_candidate = self.manning_friction_slope(flow, y_candidate)
+
+            Sf_mean = 0.5 * (Sf + Sf_candidate)
+            slope_delta = Sf_mean - self.slope
+
+            if abs(slope_delta) < 1e-12:
+                # Effectively uniform flow where the depth can be considered constant
+                # and therefore can break the loop with a linear estimate.
+                remaining = self.length - s
+                head_loss += Sf * remaining
+                s = self.length
+                break
+
+            ds = (E_candidate - E) / slope_delta
+
+            if ds <= 0:
+                return {
+                    "status": "invalid_step",
+                    "position": self.length - s,
+                    "depth": y
+                } 
+
+            remaining = self.length - s
+
+            if ds > remaining:
+                # As ds could be very large: Interpolate to ensure we do not exceed the channel length
+                fraction = remaining / ds
+                y_candidate = y + fraction * (y_candidate - y)
+                ds = remaining
+
+                E_candidate = self.specific_energy(flow, y_candidate)
+                Sf_candidate = self.manning_friction_slope(flow, y_candidate)
+                Sf_mean = 0.5 * (Sf + Sf_candidate)
+
+            head_loss += Sf_mean * ds
+            s += ds
+            y = y_candidate
+
+        else: 
+            # The loop did not converge
+            return {
+                "status": "iteration_limit",
+                "position": self.length - s,
+                "depth": y,
+            }
         
-        def direct_step_method(flow, depth, delta_y): 
+        x = self.length - s
+        z = self.z_value(x)
+        E = self.specific_energy(flow, y)
+        H = z + E
+        Fr = self.froude_number(flow, y)
+
+        return {
+            "status": "complete",
+            "regime": "subcritical",
+            "position": x,
+            "depth": y,
+            "energy_grade": H,
+            "hydraulic_grade": z + y,
+            "specific_energy": E,
+            "velocity": self.velocity(flow, y),
+            "froude": Fr,
+            "head_loss": head_loss,
+        }
+            
+        
+        def direct_step_method(flow, y, delta_y): 
             # Define the downstream hydraulic state
-            energy_down = self.specific_energy(flow, depth)
-            friction_slope_down = self.manning_friction_slope(flow, depth,)
-            froude_down = self.froude_number(flow, depth)
+            E_down = self.specific_energy(flow, y)
+
+            Sf_down = self.manning_friction_slope(flow, y,)
+            
+            Fr_down = self.froude_number(flow, y)
 
             # Estimate the upstream hydraulic state
-            gradient_down = (friction_slope_down - self.slope) / (1 - froude_down**2)
+            gradient_down = (Sf_down - self.slope) / (1 - Fr_down**2)
 
             if gradient_down > 0:
-                trial_depth = depth + delta_y
+                y_candidate = y + delta_y
             else:
-                trial_depth = depth - delta_y 
+                y_candidate = y - delta_y 
 
-            if trial_depth <= 0:
-                raise ValueError(f"{self.id}: Trial depth {trial_depth:.6f} m is non-positive. Check input parameters.")
+            if y_candidate <= 0:
+                raise ValueError(f"{self.id}: Trial depth {y_candidate:.6f} m is non-positive. Check input parameters.")
 
             # Determine the upstream hydraulic sate
-            energy_up = self.specific_energy(flow, trial_depth)
-            friction_slope_up = self.manning_friction_slope(flow, trial_depth)
-            mean_friction_slope = (friction_slope_down + friction_slope_up) / 2
+            E_up = self.specific_energy(flow, y_candidate)
 
-            delta_x = (energy_up - energy_down) / (mean_friction_slope - self.slope)
+            Sf_up = self.manning_friction_slope(flow, y_candidate)
 
-            froude_up = self.froude_number(flow, trial_depth)
+            Sf_mean = (Sf_down + Sf_up) / 2
+
+            delta_x = (E_up - E_down) / (Sf_mean - self.slope)
+
+            Fr_up = self.froude_number(flow, y_candidate)
                 
-            return delta_x, trial_depth, froude_up
+            return delta_x, y_candidate, Fr_up
         
         # This is iterating from the downstream end of the channel to the upstream end, 
         # calculating the water depth at each step based on the friction slope and Froude number. 
         # The loop continues until the total distance covered equals the channel length. 
         # If the water depth becomes negative, a warning is printed, and the loop breaks.
         # Finally, it prints the calculated water depth, the freeboard avaialable, and the Froude number.
+
         while total_x < self.length:
-            delta_x, new_depth, froude_up = direct_step_method(flow, depth, delta_y)
+            delta_x, y_new, Fr_up = direct_step_method(flow, y, delta_y)
 
             if delta_x <= 0:
                 raise ValueError(f"{self.id}: Direct-step calculation produced dx={delta_x:.6f} m, which is non-positive. Check input parameters.")
 
             # As delta_x could be very large: Interpolate to ensure we do not exceed the channel length
             if total_x + delta_x > self.length:
-                remaining_x = self.length - total_x
-                fraction = remaining_x / delta_x
+                x_remaining = self.length - total_x
 
-                new_depth = depth + fraction * (new_depth - depth)
-                delta_x = remaining_x
+                fraction = x_remaining / delta_x
 
-                froude_up = self.froude_number(flow, new_depth)
+                y_new = y + fraction * (y_new - y)
+
+                delta_x = x_remaining
+
+                Fr_up = self.froude_number(flow, y_new)
 
             total_x += delta_x
-            depth = new_depth
+            y = y_new
 
-            if abs(1 - froude_up**2) < 0.05:
+            if abs(1 - Fr_up**2) < 0.05:
                 print("Approaching critical flow - GVF integration unstable")
-                break
+                break # Return status
 
-            if depth <= 0:
+            if y <= 0:
                 print("Warning: Water depth is negative. Check input parameters.")
-                break
+                break # Return status
 
-        freeboard = self.max_depth - depth
+        freeboard = self.max_depth - y
         
         if freeboard <= 0:
             print(f"Warning: Freeboard of {freeboard:.3f} for component {self.id}")
 
         print(f"Solving GVF by Δy for {self.id}:")
         print(f"Flow: {flow:.3f} m³/s")
-        print(f"Downstream depth: {initial_depth:.3f} m")
-        print(f"Upstream depth:   {depth:.3f} m")
-        print(f"Depth increase:   {depth - initial_depth:.4f} m")
+        print(f"Downstream depth: {y_initial:.3f} m")
+        print(f"Upstream depth:   {y:.3f} m")
+        print(f"Depth increase:   {y - y_initial:.4f} m")
         print(f"Freeboard:        {freeboard:.3f} m")
-        print(f"Upstream Fr:      {froude_up:.3f}")
+        print(f"Upstream Fr:      {Fr_up:.3f}")
         print("-----------------------------")
 
-        if froude_up < 1: 
-            regime = "subcritical"
-        elif froude_up == 1: 
-            regime = "critical"
-        elif froude_up > 1: 
-            regime = "supercritical"
+        z = self.upstream_invert
+        E = self.specific_energy(flow, y)
+        H = E + z
+        head_loss = H - self.specific_energy(flow, y_initial) - self.downstream_invert 
 
-        energy_grade = self.specific_energy(flow, depth) + self.upstream_invert
-        hydraulic_grade = depth + self.upstream_invert
-        velocity = self.velocity(flow, depth)
-        head_loss = self.specific_energy(flow, depth) + self.upstream_invert - self.specific_energy(flow, initial_depth) - self.downstream_invert 
+        result = {
+            "status": "complete",
+            "regime": "subcritical",
+            "depth": y,
+            "energy_grade": H,
+            "hydraulic_grade": y + z,
+            "specific_energy": E,
+            "velocity": self.velocity(flow, y),
+            "head_loss": head_loss
+        }
 
-        return regime, depth, energy_grade, velocity, hydraulic_grade, head_loss
+        return result
