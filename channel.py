@@ -51,6 +51,8 @@ class Channel(Conduit):
         }
 
     def solve_upstream(self, downstream_state):
+        # NOTE this needs to be superseded by the standard step solver method
+        
         # Fetch the downstream state
         flow = downstream_state.flow
         downstream_specific_energy = downstream_state.energy_grade - self.downstream_invert
@@ -242,103 +244,3 @@ class Channel(Conduit):
             "froude": Fr,
             "head_loss": head_loss,
         }
-            
-        
-        def direct_step_method(flow, y, delta_y): 
-            # Define the downstream hydraulic state
-            E_down = self.specific_energy(flow, y)
-
-            Sf_down = self.manning_friction_slope(flow, y,)
-            
-            Fr_down = self.froude_number(flow, y)
-
-            # Estimate the upstream hydraulic state
-            gradient_down = (Sf_down - self.slope) / (1 - Fr_down**2)
-
-            if gradient_down > 0:
-                y_candidate = y + delta_y
-            else:
-                y_candidate = y - delta_y 
-
-            if y_candidate <= 0:
-                raise ValueError(f"{self.id}: Trial depth {y_candidate:.6f} m is non-positive. Check input parameters.")
-
-            # Determine the upstream hydraulic sate
-            E_up = self.specific_energy(flow, y_candidate)
-
-            Sf_up = self.manning_friction_slope(flow, y_candidate)
-
-            Sf_mean = (Sf_down + Sf_up) / 2
-
-            delta_x = (E_up - E_down) / (Sf_mean - self.slope)
-
-            Fr_up = self.froude_number(flow, y_candidate)
-                
-            return delta_x, y_candidate, Fr_up
-        
-        # This is iterating from the downstream end of the channel to the upstream end, 
-        # calculating the water depth at each step based on the friction slope and Froude number. 
-        # The loop continues until the total distance covered equals the channel length. 
-        # If the water depth becomes negative, a warning is printed, and the loop breaks.
-        # Finally, it prints the calculated water depth, the freeboard avaialable, and the Froude number.
-
-        while total_x < self.length:
-            delta_x, y_new, Fr_up = direct_step_method(flow, y, delta_y)
-
-            if delta_x <= 0:
-                raise ValueError(f"{self.id}: Direct-step calculation produced dx={delta_x:.6f} m, which is non-positive. Check input parameters.")
-
-            # As delta_x could be very large: Interpolate to ensure we do not exceed the channel length
-            if total_x + delta_x > self.length:
-                x_remaining = self.length - total_x
-
-                fraction = x_remaining / delta_x
-
-                y_new = y + fraction * (y_new - y)
-
-                delta_x = x_remaining
-
-                Fr_up = self.froude_number(flow, y_new)
-
-            total_x += delta_x
-            y = y_new
-
-            if abs(1 - Fr_up**2) < 0.05:
-                print("Approaching critical flow - GVF integration unstable")
-                break # Return status
-
-            if y <= 0:
-                print("Warning: Water depth is negative. Check input parameters.")
-                break # Return status
-
-        freeboard = self.max_depth - y
-        
-        if freeboard <= 0:
-            print(f"Warning: Freeboard of {freeboard:.3f} for component {self.id}")
-
-        print(f"Solving GVF by Δy for {self.id}:")
-        print(f"Flow: {flow:.3f} m³/s")
-        print(f"Downstream depth: {y_initial:.3f} m")
-        print(f"Upstream depth:   {y:.3f} m")
-        print(f"Depth increase:   {y - y_initial:.4f} m")
-        print(f"Freeboard:        {freeboard:.3f} m")
-        print(f"Upstream Fr:      {Fr_up:.3f}")
-        print("-----------------------------")
-
-        z = self.upstream_invert
-        E = self.specific_energy(flow, y)
-        H = E + z
-        head_loss = H - self.specific_energy(flow, y_initial) - self.downstream_invert 
-
-        result = {
-            "status": "complete",
-            "regime": "subcritical",
-            "depth": y,
-            "energy_grade": H,
-            "hydraulic_grade": y + z,
-            "specific_energy": E,
-            "velocity": self.velocity(flow, y),
-            "head_loss": head_loss
-        }
-
-        return result

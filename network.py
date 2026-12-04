@@ -53,6 +53,10 @@ class Network:
 
         results = {}
 
+        # NOTE: this all needs revising since the standard step method is direction agnostic
+        # therefore just need to define the series and re-define the series when there is a change
+        # in regime, and find the transition point using the momentum calc.
+        
         # A serial hydraulic model:
 
         # UPSTREAM                                      DOWNSTREAM

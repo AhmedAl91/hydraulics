@@ -116,6 +116,9 @@ class Conduit:
         
         #     y = yc, Fr = 1
         
+        # NOTE: the notes on regime transition here are  not relevant for this method, 
+        # but was useful notes for my own learning:
+        
         # Downstream geometry/boundary conditions may then establish a
         # supercritical state, e.g. downstream of a hump, sluice gate,
         # steep-slope transition, or free overfall.

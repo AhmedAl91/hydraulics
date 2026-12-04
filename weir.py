@@ -56,9 +56,11 @@ class Weir(Conduit):
         if submerged:
             upstream_regime += "_submerged"
 
+        # NOTE this tuple needs replacing with a standard object
         return H, energy_grade, hydraulic_grade, velocity, upstream_regime, head_loss
     
     def solve_upstream(self, flow, downstream_state):
+        # NOTE this needs tieing into a standard step solver method - is there any weir component that does not solve upstream?
 
         # this is how the hand calc assesses it
         submerged = downstream_state.hydraulic_grade >= self.crest_level

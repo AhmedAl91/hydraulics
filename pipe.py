@@ -107,6 +107,8 @@ class Pipe(Conduit):
         }
     
     def solve_upstream(self, downstream_state):
+        # NOTE this all needs superseding by the standard step solver method
+        
         # Fetch the downstream state
         flow = downstream_state.flow
         crown = self.downstream_invert + self.diameter
