@@ -80,7 +80,7 @@ class Channel(Conduit):
         return hydraulic_result
     
 
-    def direct_step(self, flow, available_specific_energy, delta_y=None, critical_tolerance=5e-2, max_iterations=1e5):
+    def direct_step(self, flow, available_specific_energy, delta_y=None, critical_tolerance=5e-2, max_iterations=1000000):
         # Direct step method - estimating distance from depth; use standard step as default solver
 
         # Taking s as accumulated distance upstream:
@@ -160,7 +160,7 @@ class Channel(Conduit):
 
             if y_candidate <= 0:
                 return {
-                    "status": "invalid_deth",
+                    "status": "invalid_depth",
                     "position": self.length - s,
                     "depth": y
                 }

@@ -123,4 +123,35 @@ def partially_filled_pipe_test():
 
     pipe.solve_upstream(downstream_state=downstream_state)
 
-partially_filled_pipe_test()
+# partially_filled_pipe_test()
+# id, position, downstream_width, upstream_width, downstream_invert, upstream_invert, 
+#                  max_depth=0.0, mannings_n=0.0, length=0.0, slope=0.0, fittings=None
+
+flow = 0.058
+weir_crest_depth = 0.102
+
+filters_in_service = 1
+length = 26.5
+length_segment = 26.5 / filters_in_service
+DS_IL = 14.030
+slope = 0.0
+US_IL = DS_IL + (length_segment * slope)
+
+channel_data = {
+    "id": "test",
+    "position": 1,
+    "downstream_width": 1.0,
+    "upstream_width": 1.0,
+    "max_depth": 1.0,
+    "downstream_invert": DS_IL,
+    "upstream_invert": US_IL,
+    "mannings_n": 0.015,
+    "length": length_segment,
+    "slope": slope
+}
+channel = Channel(**channel_data)
+
+available_specific_energy = channel.specific_energy(flow, weir_crest_depth)
+direct_step = channel.direct_step(flow, available_specific_energy)
+
+print(direct_step)
